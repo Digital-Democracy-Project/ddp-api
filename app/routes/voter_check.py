@@ -18,7 +18,6 @@ from fastapi.responses import JSONResponse
 
 from app.middleware.auth import voter_check_auth
 from app.routes.broker_proxy import EC2_BROKER_SERVICE_URL, _get_ddp_broker_api_token
-from app.services import voter_check_limits as limits
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +64,7 @@ def _check_body(raw):
         if not isinstance(value, str) or not value.strip() or len(value) > MAX_FIELD_CHARS or "*" in value:
             return None, name  # missing, not text, too long, or a wildcard (a way to search the voter file)
     if not BIRTH_DATE.match(data["date_of_birth"]):
-        return None, "date_of_birth"  # YYYY-MM-DD: caught here, so a wrong format never costs a broker call or an allowance
+        return None, "date_of_birth"  # YYYY-MM-DD: caught here, so a wrong format never costs a broker call
     return data, None
 
 
@@ -74,22 +73,16 @@ async def voter_check(request: Request, key=Depends(voter_check_auth)):
     """Send exactly `first_name`, `last_name`, `date_of_birth` (**YYYY-MM-DD**), `zip_code` (five digits) and `state` (two letters); get back `on_file`, `targetsmart_id`,
     `districts` and a `disclaimer`. Callable only with a key restricted to this path. Nothing typed is stored or logged;
     the broker keeps a record of the call (key id, state, outcome, TargetSmart id, time). 400 names the field that is not valid
-    (never its value); 429 is the per-key limit; 503 means TargetSmart could not be asked (never an answer of "not on file")."""
+    (never its value); 503 means TargetSmart could not be asked (never an answer of "not on file")."""
     data, bad = _check_body(await request.body())
     if bad:
         return _bad(bad)
-    try:
-        stamp = limits.reserve(key.id)
-    except limits.LimitExceeded as exc:
-        return JSONResponse({"detail": "Too many checks; try again later."}, status_code=429,
-                            headers={**_HEADERS, "Retry-After": str(exc.retry_after)})
     try:
         async with httpx.AsyncClient(base_url=EC2_BROKER_SERVICE_URL, timeout=15.0) as client:
             reply = await client.post(
                 "/api/voter-check/", json=data,
                 headers={"Authorization": f"Bearer {_get_ddp_broker_api_token()}", "X-DDP-Caller": key.id})
     except httpx.HTTPError as exc:
-        limits.refund(key.id, stamp)
         logger.warning("voter-check: the broker could not be reached (%s)", type(exc).__name__)  # the type only, never the text
         return JSONResponse({"detail": "The check could not be made right now."}, status_code=503, headers=_HEADERS)
     if reply.status_code == 200:
@@ -106,7 +99,6 @@ async def voter_check(request: Request, key=Depends(voter_check_auth)):
         except (ValueError, AttributeError):
             pass
         return _bad(field if field in FIELDS or field in ("body", "fields") else "body")
-    limits.refund(key.id, stamp)  # TargetSmart (or the broker) could not answer: not counted against the caller
     logger.warning("voter-check: the broker answered %s", reply.status_code)
     status = 503 if reply.status_code in (502, 503, 504) else 502
     return JSONResponse({"detail": "The check could not be made right now."}, status_code=status, headers=_HEADERS)
