@@ -29,6 +29,8 @@ MAX_FIELD_CHARS = 100
 BIRTH_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")  # the broker accepts YYYY-MM-DD only (it turns it into TargetSmart's YYYYMMDD)
 ANSWER_KEYS = ("on_file", "targetsmart_id", "districts", "disclaimer")
 _HEADERS = {"Cache-Control": "private, no-store"}
+RETRY_AFTER_DEFAULT_SECONDS = 30
+RETRY_AFTER_MAX_SECONDS = 300
 
 _OPENAPI_BODY = {
     "requestBody": {
@@ -41,6 +43,22 @@ _OPENAPI_BODY = {
         }}},
     }
 }
+
+
+def _retry_after(reply):
+    """The broker's numeric `Retry-After` (whole seconds, 1 to 300), else 30 for a 429 or 503, else None. Nothing else is read."""
+    value = reply.headers.get("Retry-After")
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return max(1, min(int(value.strip()), RETRY_AFTER_MAX_SECONDS))
+    return RETRY_AFTER_DEFAULT_SECONDS if reply.status_code in (429, 503) else None
+
+
+def _unavailable(status=503, retry_after=RETRY_AFTER_DEFAULT_SECONDS):
+    """Always DDP's own fixed words: neither TargetSmart's nor the broker's text is relayed (it can echo the query)."""
+    headers = dict(_HEADERS)
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    return JSONResponse({"detail": "The check could not be made right now."}, status_code=status, headers=headers)
 
 
 def _bad(field, status=400):
@@ -73,7 +91,9 @@ async def voter_check(request: Request, key=Depends(voter_check_auth)):
     """Send exactly `first_name`, `last_name`, `date_of_birth` (**YYYY-MM-DD**), `zip_code` (five digits) and `state` (two letters); get back `on_file`, `targetsmart_id`,
     `districts` and a `disclaimer`. Callable only with a key restricted to this path. Nothing typed is stored or logged;
     the broker keeps a record of the call (key id, state, outcome, TargetSmart id, time). 400 names the field that is not valid
-    (never its value); 503 means TargetSmart could not be asked (never an answer of "not on file")."""
+    (never its value). Any other failure is never an answer of "not on file" and uses DDP's own words: 429 and 5xx carry the
+    same status code with a numeric `Retry-After` (wait that long; 429 and 503 always have one); 503 also means our own key or service token
+    failed or the broker could not be reached (try again later); 502 means something unexpected, report it to DDP."""
     data, bad = _check_body(await request.body())
     if bad:
         return _bad(bad)
@@ -84,14 +104,14 @@ async def voter_check(request: Request, key=Depends(voter_check_auth)):
                 headers={"Authorization": f"Bearer {_get_ddp_broker_api_token()}", "X-DDP-Caller": key.id})
     except httpx.HTTPError as exc:
         logger.warning("voter-check: the broker could not be reached (%s)", type(exc).__name__)  # the type only, never the text
-        return JSONResponse({"detail": "The check could not be made right now."}, status_code=503, headers=_HEADERS)
+        return _unavailable()
     if reply.status_code == 200:
         try:
             body = reply.json()
             return JSONResponse({k: body[k] for k in ANSWER_KEYS}, headers=_HEADERS)  # only these four ever leave
         except (ValueError, KeyError, TypeError):
             logger.error("voter-check: the broker's answer was not in the expected shape")
-            return JSONResponse({"detail": "The check could not be made right now."}, status_code=502, headers=_HEADERS)
+            return _unavailable(502, None)
     if reply.status_code == 400:
         field = None
         try:
@@ -100,5 +120,8 @@ async def voter_check(request: Request, key=Depends(voter_check_auth)):
             pass
         return _bad(field if field in FIELDS or field in ("body", "fields") else "body")
     logger.warning("voter-check: the broker answered %s", reply.status_code)
-    status = 503 if reply.status_code in (502, 503, 504) else 502
-    return JSONResponse({"detail": "The check could not be made right now."}, status_code=status, headers=_HEADERS)
+    if reply.status_code == 429 or 500 <= reply.status_code <= 599:
+        return _unavailable(reply.status_code, _retry_after(reply))  # TargetSmart's or the broker's own code, same status, capped wait
+    if reply.status_code in (401, 403):
+        return _unavailable()  # our service token is wrong: Voatz must not blame its own key, so never 401/403 from here
+    return _unavailable(502, None)  # anything else unexpected is our bug

@@ -117,7 +117,19 @@ A narrow go-between to TargetSmart's voter-registration check, for **Voatz only*
 
 * **Who may call:** only a **write** key whose `endpoints` restriction is **exactly** `["/voter-check"]`. Unrestricted keys, the env-var tokens and keys that also reach other routes get 403 (`voter_check_auth`, `app/middleware/auth.py`), so a general staff key cannot look people up. Issue Voatz's key with `{"name": "Voatz voter check", "scopes": ["write"], "restrictions": {"endpoints": ["/voter-check"]}}`. The restriction, not a name, is what makes it Voatz-only: issue exactly one such key.
 * **Request:** a JSON body with exactly `first_name`, `last_name`, `date_of_birth` (**`YYYY-MM-DD`**, not `YYYYMMDD`), `zip_code` (five digits), `state` (two letters) (text, at most 100 characters each, body at most 2 KB). Any other field is refused whole; a `*` in any field is refused (it would turn the check into a voter-file search); all before TargetSmart is asked. The body is read by hand, not as a validated model, so an error never echoes what was sent: a 400 names only the field (`field`).
-* **Answer (200):** `on_file` (true only for exactly one match; "more than one possible match" is false), `targetsmart_id`, `districts` (whatever TargetSmart's key profile returns; empty until it returns some) and a `disclaimer`. Nothing else leaves, whatever the broker sends. 503: TargetSmart or the broker could not be asked (never an answer of "not on file"); 502: an answer outside the expected shape.
+* **Answer (200):** `on_file` (true only for exactly one match; "more than one possible match" is false), `targetsmart_id`, `districts` (whatever TargetSmart's key profile returns; empty until it returns some) and a `disclaimer`. Nothing else leaves, whatever the broker sends.
+* **When it fails** (never an answer of "not on file"; the body is always the same fixed words, `{"detail": "The check could not be made right now."}`: neither TargetSmart's nor the broker's text is relayed, because it can echo the person's details; nothing is retried here):
+
+| Code | Meaning | What Voatz should do |
+|---|---|---|
+| 400 | A field is not valid (`field` names it, never the value) | Fix the request; do not retry it as it is. |
+| 403 | The key is not Voatz's voter-check key (this route only) | Key problem: ask DDP. It is never sent for a failure on our side. |
+| 429 | TargetSmart says too many requests | Wait the `Retry-After` seconds (1 to 300; 30 if TargetSmart gave none), then try again. |
+| 503 | TargetSmart answered 503, refused DDP's own credentials, timed out, or could not be reached; or the broker could not be reached | Retry later: wait `Retry-After` seconds (30 unless TargetSmart gave one). |
+| 500, 504, other 5xx | TargetSmart or the broker failed with that code | Retry later. `Retry-After` is present only when TargetSmart gave one (1 to 300). |
+| 502 | Something unexpected (an answer outside the expected shape, or a status we did not plan for) | Report it to DDP; it is our bug, retrying will not help. |
+
+Each failure is recorded by the broker as `could_not_check`.
 * **No rate limit (Ramon, 2026-12-07):** the key goes only to Voatz, who will re-verify voters in bursts when district maps are redrawn, and he sees no real load risk. There is also **no on/off switch**: the route is protected by the Voatz-only key here and the shared service token on the broker. If a limit is ever wanted, add it in `app/routes/voter_check.py` before the broker call (an earlier version of this PR had a per-key limiter; see its history).
 * **Nothing personal is kept or logged:** no database here; the only log lines are fixed words (the exception type, never its text); the body travels in a POST body, never in a URL. The broker's record holds the key id, state, outcome, TargetSmart id, districts and time, never the name, birth date or ZIP.
 * **Waits for TargetSmart:** the precinct and district fields need a TargetSmart key profile (`TARGETSMART_PROFILE_ID` on the broker). The default profile returned none (BROKER-304, 2026-11-19).
