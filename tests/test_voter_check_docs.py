@@ -24,11 +24,12 @@ def test_every_status_code_voatz_can_see_is_documented(op):
     assert {"200", "400", "403", "429", "500", "502", "503"} <= set(op["responses"])
 
 
-def test_the_200_example_has_the_four_answer_fields_and_fake_values(op):
+def test_the_200_example_has_the_answer_fields_and_fake_values(op):
     example = op["responses"]["200"]["content"]["application/json"]["example"]
-    assert set(example) == {"on_file", "targetsmart_id", "districts", "disclaimer"}
+    assert set(example) == {"on_file", "targetsmart_id", "districts", "precinct", "disclaimer"}
     assert "EXAMPLE" in example["targetsmart_id"]
     assert "districts" in op["responses"]["200"]["description"] and "empty until TargetSmart" in op["responses"]["200"]["description"]
+    assert "precinct" in op["responses"]["200"]["description"] and "precinct" in op["description"]
 
 
 def test_the_400_example_names_a_field_never_a_value(op):
@@ -57,7 +58,7 @@ def test_the_description_tells_voatz_how_to_use_it(op):
     for needle in ("Voatz only", "restricted to exactly `/voter-check`", "Authorization: Bearer", "Try it out", "call this route directly",
                    "YYYY-MM-DD", "first_name", "last_name", "date_of_birth", "zip_code", "state", "Nothing typed is stored or logged",
                    "never an answer of \"not on file\"", "Fix that field", "Retry-After", "Report it to DDP", "curl -X POST",
-                   "empty until TargetSmart"):
+                   "stay empty", "until TargetSmart turns"):
         assert needle in text, needle
 
 
