@@ -163,16 +163,25 @@ class TestForwardAndAnswer:
         assert kwargs["headers"]["Authorization"] == "Bearer service-token-xyz"
         assert "?" not in url  # nothing personal travels in a URL
         assert factory.call_args.kwargs["timeout"] == 15.0
-        assert resp.json() == {**ANSWER, "precinct": {}} and resp.headers["cache-control"] == "private, no-store"
+        assert resp.json() == {**ANSWER, "precinct": {}, "area": {}, "voter_status": {}} and resp.headers["cache-control"] == "private, no-store"
 
     def test_only_the_answer_fields_leave(self, voatz):
         extra = {**ANSWER, "precinct": {"id": "7"}, "first_name": "Zxqvfirst", "address": "1 Main St", "party": "x"}
         resp, _, _ = _call(voatz, broker_body=extra)
-        assert resp.status_code == 200 and set(resp.json()) == set(ANSWER) | {"precinct"}
+        assert resp.status_code == 200 and set(resp.json()) == set(ANSWER) | {"precinct", "area", "voter_status"}
 
     def test_the_precinct_passes_through_unchanged(self, voatz):
         resp, _, _ = _call(voatz, broker_body={**ANSWER, "precinct": {"id": "0042", "name": "WARD 4"}})
         assert resp.json()["precinct"] == {"id": "0042", "name": "WARD 4"}
+
+    def test_the_area_and_voter_status_pass_through_unchanged(self, voatz):
+        area, status = {"county": "KING", "ward": "3"}, {"voter": "Active", "registration": "Registered"}
+        resp, _, _ = _call(voatz, broker_body={**ANSWER, "area": area, "voter_status": status})
+        assert (resp.json()["area"], resp.json()["voter_status"]) == (area, status)
+
+    def test_an_older_broker_without_area_or_status_gives_empty_ones_not_an_error(self, voatz):
+        resp, _, _ = _call(voatz, broker_body=ANSWER)
+        assert resp.status_code == 200 and (resp.json()["area"], resp.json()["voter_status"]) == ({}, {})
 
     def test_an_older_broker_without_precinct_gives_an_empty_one_not_an_error(self, voatz):
         resp, _, _ = _call(voatz, broker_body=ANSWER)  # no `precinct` key

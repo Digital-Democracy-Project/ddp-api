@@ -28,7 +28,7 @@ MAX_BODY_BYTES = 2048
 MAX_FIELD_CHARS = 100
 BIRTH_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")  # the broker accepts YYYY-MM-DD only (it turns it into TargetSmart's YYYYMMDD)
 ANSWER_KEYS = ("on_file", "targetsmart_id", "districts", "disclaimer")
-OPTIONAL_ANSWER_KEYS = {"precinct": {}}  # an older broker does not send it yet: {} then (the broker release goes first)
+OPTIONAL_ANSWER_KEYS = {"precinct": {}, "area": {}, "voter_status": {}}  # an older broker does not send them yet: {} then (the broker release goes first)
 _HEADERS = {"Cache-Control": "private, no-store"}
 RETRY_AFTER_DEFAULT_SECONDS = 30
 RETRY_AFTER_MAX_SECONDS = 300
@@ -67,13 +67,15 @@ _OPENAPI = {
 _RESPONSES = {
     200: {
         "description": "The check was made. `on_file` is true only when exactly one voter record matched; \"more than one possible match\" "
-                       "is `false`, never a count. `districts` and `precinct` are empty until TargetSmart configures DDP's key to return them.",
+                       "is `false`, never a count. `districts`, `precinct`, `area` and `voter_status` are empty when not on file, and any one of them is empty when TargetSmart does not return it.",
         "content": {"application/json": {
             "schema": {"type": "object", "properties": {
                 "on_file": {"type": "boolean"}, "targetsmart_id": {"type": "string"},
                 "districts": {"type": "object", "additionalProperties": {"type": "string"}},
-                "precinct": {"type": "object", "additionalProperties": {"type": "string"}}, "disclaimer": {"type": "string"}}},
-            "example": {"on_file": True, "targetsmart_id": "EXAMPLE-ID-0000", "districts": {}, "precinct": {},
+                "precinct": {"type": "object", "additionalProperties": {"type": "string"}},
+                "area": {"type": "object", "additionalProperties": {"type": "string"}},
+                "voter_status": {"type": "object", "additionalProperties": {"type": "string"}}, "disclaimer": {"type": "string"}}},
+            "example": {"on_file": True, "targetsmart_id": "EXAMPLE-ID-0000", "districts": {}, "precinct": {}, "area": {}, "voter_status": {},
                         "disclaimer": "EXAMPLE TEXT: ask your state election authority."}}},
     },
     400: {
@@ -105,10 +107,11 @@ Is this person on the voter file? **For Voatz only.**
 `first_name`, `last_name`, `date_of_birth` (**`YYYY-MM-DD`**), `zip_code` (five digits), `state` (two letters).
 
 **Answer (200):** `on_file`, `targetsmart_id`, `districts` (congressional, state_upper, state_lower numbers), `precinct` (`id`, `name`),
-`disclaimer`. `districts` and `precinct` stay empty (`{}`) until TargetSmart turns those fields on for DDP's key; this route is open for testing the connection before that.
+`area` (`county`, `city_council`, `judicial_district`, `municipal_district`, `school_district`, `township`, `ward`; only the ones TargetSmart returns),
+`voter_status` (`voter`, `registration`), `disclaimer`. Each stays empty (`{}`) when the person is not on file or TargetSmart does not return it.
 
 **Nothing typed is stored or logged.** DDP keeps a record of each call (who asked, the state, the outcome, the TargetSmart id, the
-districts, the precinct, the time), never the name, birth date or ZIP. DDP does not retry for you.
+districts, the precinct, the area, the voter status, the time), never the name, birth date or ZIP. DDP does not retry for you.
 
 **If it fails, it is never an answer of "not on file":**
 
