@@ -111,6 +111,17 @@ curl -X POST http://localhost:5000/admin/keys \
 
 Admin-scoped keys (`/admin/*`) are not subject to `endpoints` restrictions — key management is intentionally out of scope for this check.
 
+### Voter-file check for Voatz (`POST /voter-check`, API-16)
+
+A narrow go-between to TargetSmart's voter-registration check, for **Voatz only** (Ramon, 2026-12-02/03/06). ddp-api has no database, so it forwards each call to `ddp-broker-py` (`POST /api/voter-check/`, with the same service token the `/broker` proxy uses and the key id in `X-DDP-Caller`); the broker asks TargetSmart and keeps the record. Details and the broker side: `ddp-broker-py/docs/voter-check-proxy.md`.
+
+* **Who may call:** only a **write** key whose `endpoints` restriction is **exactly** `["/voter-check"]`. Unrestricted keys, the env-var tokens and keys that also reach other routes get 403 (`voter_check_auth`, `app/middleware/auth.py`), so a general staff key cannot look people up. Issue Voatz's key with `{"name": "Voatz voter check", "scopes": ["write"], "restrictions": {"endpoints": ["/voter-check"]}}`. The restriction, not a name, is what makes it Voatz-only: issue exactly one such key.
+* **Request:** a JSON body with exactly `first_name`, `last_name`, `date_of_birth` (**`YYYY-MM-DD`**, not `YYYYMMDD`), `zip_code` (five digits), `state` (two letters) (text, at most 100 characters each, body at most 2 KB). Any other field is refused whole; a `*` in any field is refused (it would turn the check into a voter-file search); all before TargetSmart is asked. The body is read by hand, not as a validated model, so an error never echoes what was sent: a 400 names only the field (`field`).
+* **Answer (200):** `on_file` (true only for exactly one match; "more than one possible match" is false), `targetsmart_id`, `districts` (whatever TargetSmart's key profile returns; empty until it returns some) and a `disclaimer`. Nothing else leaves, whatever the broker sends. 503: TargetSmart or the broker could not be asked (never an answer of "not on file"); 502: an answer outside the expected shape; 429 with `Retry-After`: the per-key limit.
+* **Limits:** per key, **20 a minute and 1,000 a day**, in memory per process (`app/services/voter_check_limits.py`; ddp-api runs one worker, so a restart forgets the counts). A call that could not reach TargetSmart is given back. The numbers are the builder's choice for Ramon to confirm. A request refused for its shape is not counted.
+* **Nothing personal is kept or logged:** no database here; the only log lines are fixed words (the exception type, never its text); the body travels in a POST body, never in a URL. The broker's record holds the key id, state, outcome, TargetSmart id, districts and time, never the name, birth date or ZIP.
+* **Waits for TargetSmart:** the precinct and district fields need a TargetSmart key profile (`TARGETSMART_PROFILE_ID` on the broker). The default profile returned none (BROKER-304, 2026-11-19).
+
 ### Environment tag
 
 `environment` on `POST /admin/keys` is an independent, optional tag — `"dev"`, `"prod"`, or unset (`null`) — separate from `restrictions` and not itself an access-control mechanism. It exists so the DDP-Sync proxy can tell **which** deployment (dev vs. prod `ddp-next`) issued a given request, and stamp that onto the forwarded request as a trusted `X-DDP-Environment` header — never a value the caller claims in its own request body. `ddp-sync`'s on-demand LegBot dispatch endpoint (SYNC-10) reads this header to route the result to the matching `ddp-broker-py` instance.
