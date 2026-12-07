@@ -32,17 +32,100 @@ _HEADERS = {"Cache-Control": "private, no-store"}
 RETRY_AFTER_DEFAULT_SECONDS = 30
 RETRY_AFTER_MAX_SECONDS = 300
 
-_OPENAPI_BODY = {
+_FAKE_PERSON = {"first_name": "EXAMPLE", "last_name": "DO-NOT-USE", "date_of_birth": "1900-01-01", "zip_code": "00000", "state": "CA"}
+def _retry_after_header(always):
+    return {"Retry-After": {
+        "description": "Whole seconds to wait before trying again (1 to 300). " + (
+            "Always sent with this status." if always else "Sent only when the service behind DDP gave one."),
+        "schema": {"type": "integer", "minimum": 1, "maximum": 300}}}
+
+
+def _failure(description, with_wait, always=True):
+    response = {
+        "description": description,
+        "content": {"application/json": {"schema": {"type": "object", "properties": {"detail": {"type": "string"}}},
+                                         "example": {"detail": "The check could not be made right now."}}},
+    }
+    if with_wait:
+        response["headers"] = _retry_after_header(always=always)
+    return response
+
+
+# Obviously fake values everywhere (API-7): the /docs examples must never be a real person.
+_OPENAPI = {
     "requestBody": {
         "required": True,
         "content": {"application/json": {"schema": {
             "type": "object", "additionalProperties": False, "required": list(FIELDS),
             "properties": {name: {"type": "string"} for name in FIELDS},
-            # obviously fake values (API-7): the /docs example must never be a real person
-            "example": {"first_name": "EXAMPLE", "last_name": "DO-NOT-USE", "date_of_birth": "1900-01-01", "zip_code": "00000", "state": "CA"},
+            "example": _FAKE_PERSON,
         }}},
     }
 }
+
+_RESPONSES = {
+    200: {
+        "description": "The check was made. `on_file` is true only when exactly one voter record matched; \"more than one possible match\" "
+                       "is `false`, never a count. `districts` is empty until TargetSmart configures DDP's key to return them.",
+        "content": {"application/json": {
+            "schema": {"type": "object", "properties": {
+                "on_file": {"type": "boolean"}, "targetsmart_id": {"type": "string"},
+                "districts": {"type": "object", "additionalProperties": {"type": "string"}}, "disclaimer": {"type": "string"}}},
+            "example": {"on_file": True, "targetsmart_id": "EXAMPLE-ID-0000", "districts": {},
+                        "disclaimer": "EXAMPLE TEXT: ask your state election authority."}}},
+    },
+    400: {
+        "description": "Fix the request. `field` names the field that is not valid (never its value). Do not send it again as it is.",
+        "content": {"application/json": {
+            "schema": {"type": "object", "properties": {"detail": {"type": "string"}, "field": {"type": "string"}}},
+            "example": {"detail": "Request not accepted.", "field": "date_of_birth"}}},
+    },
+    403: {"description": "The key is not Voatz's voter-check key (a write key restricted to exactly `/voter-check`). Ask DDP.",
+          "content": {"application/json": {"example": {"detail": "Key not authorized for this endpoint"}}}},
+    429: _failure("The voter file service (TargetSmart) says too many requests; DDP itself sets no limit and only passes this on. Wait `Retry-After` seconds, then try again.", True),
+    502: _failure("Something unexpected happened (an answer DDP could not read, or a status it did not plan for). Report it to DDP; "
+                  "retrying will not help. No `Retry-After`.", False),
+    503: _failure("The check could not be made now (the voter file service or DDP could not be reached, or refused DDP's own "
+                  "credentials). Try again after `Retry-After` seconds.", True),
+    500: _failure("The service failed. Try again later; `Retry-After` is present only when the upstream sent one (also 504 and other 5xx).",
+                  True, always=False),
+}
+
+DESCRIPTION = """\
+Is this person on the voter file? **For Voatz only.**
+
+**Who may call it:** only a **write** key restricted to exactly `/voter-check`, issued by a DDP admin. Other keys get 403.
+
+**How to send the key:** the same header as every other route: `Authorization: Bearer <your key>` (the **Authorize** button on this page).
+**"Try it out" is turned off for write actions on this page, so call this route directly** (curl below).
+
+**Send exactly five fields** (text, at most 100 characters each, body at most 2 KB; any other field is refused; a `*` is refused):
+`first_name`, `last_name`, `date_of_birth` (**`YYYY-MM-DD`**), `zip_code` (five digits), `state` (two letters).
+
+**Answer (200):** `on_file`, `targetsmart_id`, `districts`, `disclaimer`. `districts` stays empty until TargetSmart turns the
+district fields on for DDP's key; this route is open for testing the connection before that.
+
+**Nothing typed is stored or logged.** DDP keeps a record of each call (who asked, the state, the outcome, the TargetSmart id, the
+districts, the time), never the name, birth date or ZIP. DDP does not retry for you.
+
+**If it fails, it is never an answer of "not on file":**
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 400 | A field is not valid; `field` names it | Fix that field. |
+| 403 | The key is not the voter-check key | Ask DDP. |
+| 429 | The voter file service says too many requests (DDP sets no limit of its own) | Wait the `Retry-After` seconds (1 to 300), then try again. |
+| 503 | The check could not be made now | Wait the `Retry-After` seconds, then try again. |
+| 500, 504, other 5xx | The service failed | Try again later (`Retry-After` when given). |
+| 502 | Something unexpected | Report it to DDP. |
+
+```
+curl -X POST https://api.digitaldemocracyproject.org/voter-check \\
+  -H "Authorization: Bearer YOUR_VOTER_CHECK_KEY" -H "Content-Type: application/json" \\
+  -d '{"first_name":"EXAMPLE","last_name":"DO-NOT-USE","date_of_birth":"1900-01-01","zip_code":"00000","state":"CA"}'
+```
+(The values above are fake; send the real person's details only from your own server.)
+"""
 
 
 def _retry_after(reply):
@@ -86,7 +169,8 @@ def _check_body(raw):
     return data, None
 
 
-@router.post("/voter-check", summary="Is this person on the voter file? (Voatz only)", openapi_extra=_OPENAPI_BODY)
+@router.post("/voter-check", summary="Is this person on the voter file? (Voatz only)", description=DESCRIPTION, responses=_RESPONSES,
+             openapi_extra=_OPENAPI)
 async def voter_check(request: Request, key=Depends(voter_check_auth)):
     """Send exactly `first_name`, `last_name`, `date_of_birth` (**YYYY-MM-DD**), `zip_code` (five digits) and `state` (two letters); get back `on_file`, `targetsmart_id`,
     `districts` and a `disclaimer`. Callable only with a key restricted to this path. Nothing typed is stored or logged;

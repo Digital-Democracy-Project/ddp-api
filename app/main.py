@@ -69,9 +69,12 @@ TAGS_METADATA = [
     },
     {
         "name": "voter-check",
-        "description": "A voter-file check for Voatz only (its own key, restricted to this path): is a person on the "
-        "voter file, with the TargetSmart id and districts. Nothing typed is stored or logged; the broker keeps a "
-        "record of each call.",
+        "description": "A voter-file check for **Voatz only**: is a person on the voter file, with the TargetSmart id and "
+        "districts. Needs a write key restricted to exactly `/voter-check` (issued by a DDP admin), sent as "
+        "`Authorization: Bearer <key>`. \"Try it out\" is off for it on this page: call it directly (a curl example is in the "
+        "route's description). Nothing typed is stored or logged; DDP keeps a record of each call (never the name, birth date "
+        "or ZIP). Failures are never an answer of \"not on file\": 400 fix the field named, 429/503 retry after the "
+        "`Retry-After` header, 502 report to DDP.",
     },
     {
         "name": "broker",

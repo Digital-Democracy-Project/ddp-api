@@ -354,6 +354,11 @@ async def merge_openstates(base_spec: dict, service_url: str) -> None:
         base_spec["paths"].pop("/openstates/{path}", None)
 
 
+# Broker routes that exist only for ddp-api itself (service token plus a caller header): never shown on the public page.
+# The public way in is ddp-api's own POST /voter-check.
+_BROKER_INTERNAL_PATHS = {"/api/voter-check"}  # compared without a trailing slash
+
+
 async def merge_broker(base_spec: dict, service_url: str) -> None:
     """Splice ddp-broker-py's real schemas into base_spec, replacing the
     generic /broker/{path} catch-all entry. Like openstates_proxy.py, this
@@ -367,6 +372,8 @@ async def merge_broker(base_spec: dict, service_url: str) -> None:
     rename = _merge_schemas(base_spec, spec.get("components", {}).get("schemas", {}), "Broker")
 
     def path_map(old_path: str) -> Optional[str]:
+        if old_path.rstrip("/") in _BROKER_INTERNAL_PATHS:
+            return None  # an internal service-to-service route: callers must never see or try it (API-16)
         return f"/broker{old_path}"
 
     merged = _merge_paths(
