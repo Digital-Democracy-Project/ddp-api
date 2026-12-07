@@ -28,6 +28,7 @@ MAX_BODY_BYTES = 2048
 MAX_FIELD_CHARS = 100
 BIRTH_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")  # the broker accepts YYYY-MM-DD only (it turns it into TargetSmart's YYYYMMDD)
 ANSWER_KEYS = ("on_file", "targetsmart_id", "districts", "disclaimer")
+OPTIONAL_ANSWER_KEYS = {"precinct": {}}  # an older broker does not send it yet: {} then (the broker release goes first)
 _HEADERS = {"Cache-Control": "private, no-store"}
 RETRY_AFTER_DEFAULT_SECONDS = 30
 RETRY_AFTER_MAX_SECONDS = 300
@@ -66,12 +67,13 @@ _OPENAPI = {
 _RESPONSES = {
     200: {
         "description": "The check was made. `on_file` is true only when exactly one voter record matched; \"more than one possible match\" "
-                       "is `false`, never a count. `districts` is empty until TargetSmart configures DDP's key to return them.",
+                       "is `false`, never a count. `districts` and `precinct` are empty until TargetSmart configures DDP's key to return them.",
         "content": {"application/json": {
             "schema": {"type": "object", "properties": {
                 "on_file": {"type": "boolean"}, "targetsmart_id": {"type": "string"},
-                "districts": {"type": "object", "additionalProperties": {"type": "string"}}, "disclaimer": {"type": "string"}}},
-            "example": {"on_file": True, "targetsmart_id": "EXAMPLE-ID-0000", "districts": {},
+                "districts": {"type": "object", "additionalProperties": {"type": "string"}},
+                "precinct": {"type": "object", "additionalProperties": {"type": "string"}}, "disclaimer": {"type": "string"}}},
+            "example": {"on_file": True, "targetsmart_id": "EXAMPLE-ID-0000", "districts": {}, "precinct": {},
                         "disclaimer": "EXAMPLE TEXT: ask your state election authority."}}},
     },
     400: {
@@ -102,11 +104,11 @@ Is this person on the voter file? **For Voatz only.**
 **Send exactly five fields** (text, at most 100 characters each, body at most 2 KB; any other field is refused; a `*` is refused):
 `first_name`, `last_name`, `date_of_birth` (**`YYYY-MM-DD`**), `zip_code` (five digits), `state` (two letters).
 
-**Answer (200):** `on_file`, `targetsmart_id`, `districts`, `disclaimer`. `districts` stays empty until TargetSmart turns the
-district fields on for DDP's key; this route is open for testing the connection before that.
+**Answer (200):** `on_file`, `targetsmart_id`, `districts` (congressional, state_upper, state_lower numbers), `precinct` (`id`, `name`),
+`disclaimer`. `districts` and `precinct` stay empty (`{}`) until TargetSmart turns those fields on for DDP's key; this route is open for testing the connection before that.
 
 **Nothing typed is stored or logged.** DDP keeps a record of each call (who asked, the state, the outcome, the TargetSmart id, the
-districts, the time), never the name, birth date or ZIP. DDP does not retry for you.
+districts, the precinct, the time), never the name, birth date or ZIP. DDP does not retry for you.
 
 **If it fails, it is never an answer of "not on file":**
 
@@ -192,7 +194,9 @@ async def voter_check(request: Request, key=Depends(voter_check_auth)):
     if reply.status_code == 200:
         try:
             body = reply.json()
-            return JSONResponse({k: body[k] for k in ANSWER_KEYS}, headers=_HEADERS)  # only these four ever leave
+            answer = {k: body[k] for k in ANSWER_KEYS}
+            answer.update({k: body.get(k, default) for k, default in OPTIONAL_ANSWER_KEYS.items()})
+            return JSONResponse(answer, headers=_HEADERS)  # only these ever leave
         except (ValueError, KeyError, TypeError):
             logger.error("voter-check: the broker's answer was not in the expected shape")
             return _unavailable(502, None)
