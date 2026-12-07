@@ -133,7 +133,7 @@ A narrow go-between to TargetSmart's voter-registration check, for **Voatz only*
 Each failure is recorded by the broker as `could_not_check`.
 * **No rate limit (Ramon, 2026-12-07):** the key goes only to Voatz, who will re-verify voters in bursts when district maps are redrawn, and he sees no real load risk. There is also **no on/off switch**: the route is protected by the Voatz-only key here and the shared service token on the broker. If a limit is ever wanted, add it in `app/routes/voter_check.py` before the broker call (an earlier version of this PR had a per-key limiter; see its history).
 * **Nothing personal is kept or logged:** no database here; the only log lines are fixed words (the exception type, never its text); the body travels in a POST body, never in a URL. The broker's record holds the key id, state, outcome, TargetSmart id, districts and time, never the name, birth date or ZIP.
-* **TargetSmart's fields:** the default profile returned none on 2026-11-19 (BROKER-304); on 2026-12-07 it returned the district, precinct, county and status field names (names only were read). Values are untested until the first real answer.
+* **TargetSmart's fields:** the default profile returned none on 2026-11-19 (BROKER-304); on 2026-12-07 it returned the district, precinct, county and status field names (names only were read). Ramon checked a real record on 2026-12-07 and the values were accurate (the precinct against his county elections site).
 
 ### Environment tag
 
