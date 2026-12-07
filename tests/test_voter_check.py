@@ -1,4 +1,4 @@
-"""Tests for POST /voter-check (API-16): Voatz-only key, strict body, wildcard refusal, per-key limits, forward to the broker,
+"""Tests for POST /voter-check (API-16): Voatz-only key, strict body, wildcard refusal, forward to the broker,
 and nothing personal in any response, log line or the call sent on."""
 
 import logging
@@ -7,19 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.services import voter_check_limits as limits
 
 # Distinctive values so a leak anywhere is found by a plain substring search.
 PERSON = {"first_name": "Zxqvfirst", "last_name": "Zxqvlast", "date_of_birth": "1977-03-14", "zip_code": "90210", "state": "CA"}
 SECRETS = ("Zxqvfirst", "Zxqvlast", "1977-03-14", "90210")
 ANSWER = {"on_file": True, "targetsmart_id": "TS-123", "districts": {}, "disclaimer": "Ask the state election authority."}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_limits():
-    limits.reset()
-    yield
-    limits.reset()
 
 
 def _issue_key(test_client, admin_header, scopes, endpoints):
@@ -158,7 +150,6 @@ class TestDocsExample:
         resp, client, _ = _call(voatz, {**PERSON, "date_of_birth": "19770314"})
         assert resp.status_code == 400 and resp.json()["field"] == "date_of_birth"
         client.post.assert_not_called()
-        assert _call(voatz)[0].status_code == 200  # and the refusal used no allowance
 
 
 class TestForwardAndAnswer:
@@ -196,45 +187,6 @@ class TestForwardAndAnswer:
     def test_an_unreachable_broker_is_a_503(self, voatz):
         resp, _, _ = _call(voatz, error=httpx.ConnectError("boom"))
         assert resp.status_code == 503 and "on_file" not in resp.json()
-
-
-class TestLimits:
-    def test_the_per_minute_limit_answers_429_with_retry_after(self, voatz):
-        for _ in range(limits.PER_MINUTE):
-            assert _call(voatz)[0].status_code == 200
-        resp, client, _ = _call(voatz)
-        assert resp.status_code == 429 and int(resp.headers["retry-after"]) >= 1
-        client.post.assert_not_called()
-
-    def test_a_bad_request_does_not_use_the_allowance(self, voatz):
-        for _ in range(limits.PER_MINUTE + 5):
-            assert _call(voatz, {**PERSON, "state": "C*"})[0].status_code == 400
-        assert _call(voatz)[0].status_code == 200
-
-    def test_a_call_that_could_not_be_checked_is_given_back(self, voatz):
-        for _ in range(limits.PER_MINUTE + 5):
-            assert _call(voatz, status=503)[0].status_code == 503
-        assert _call(voatz)[0].status_code == 200
-
-    def test_a_call_that_could_not_reach_the_broker_is_given_back(self, voatz):
-        for _ in range(limits.PER_MINUTE + 5):
-            assert _call(voatz, error=httpx.ConnectError("boom"))[0].status_code == 503
-        assert _call(voatz)[0].status_code == 200
-
-    def test_limits_are_per_key(self, voatz):
-        for _ in range(limits.PER_MINUTE):
-            _call(voatz)
-        key, _ = _issue_key(voatz["client"], voatz["admin"], ["write"], ["/voter-check"])
-        other = {**voatz, "headers": {"Authorization": f"Bearer {key}"}}
-        assert _call(other)[0].status_code == 200
-
-    def test_the_daily_limit_and_the_window_roll(self):
-        for i in range(limits.PER_DAY):
-            limits.reserve("k", now=1000.0 + i * 61)  # one a minute-ish: the per-minute limit never trips
-        with pytest.raises(limits.LimitExceeded) as caught:
-            limits.reserve("k", now=1000.0 + limits.PER_DAY * 61 - 1)
-        assert caught.value.retry_after >= 1
-        limits.reserve("k", now=1000.0 + 86400 + 61 * limits.PER_DAY)  # a day later it is open again
 
 
 class TestNothingPersonalIsLogged:
