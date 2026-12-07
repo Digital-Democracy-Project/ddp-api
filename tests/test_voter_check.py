@@ -28,9 +28,10 @@ def voatz(key_store_with_test_keys, test_client):
     return {"headers": {"Authorization": f"Bearer {key}"}, "key_id": key_id, "admin": admin_h, "client": test_client}
 
 
-def _broker(status=200, body=None, error=None):
+def _broker(status=200, body=None, error=None, headers=None):
     reply = MagicMock()
     reply.status_code = status
+    reply.headers = headers or {}
     reply.json = MagicMock(return_value=ANSWER if body is None else body)
     client = MagicMock()
     client.post = AsyncMock(side_effect=error) if error else AsyncMock(return_value=reply)
@@ -40,8 +41,8 @@ def _broker(status=200, body=None, error=None):
     return cm, client
 
 
-def _call(voatz, body=None, status=200, broker_body=None, error=None, raw=None):
-    cm, client = _broker(status, broker_body, error)
+def _call(voatz, body=None, status=200, broker_body=None, error=None, raw=None, headers=None):
+    cm, client = _broker(status, broker_body, error, headers)
     with patch("app.routes.voter_check.httpx.AsyncClient", return_value=cm) as factory:
         kwargs = {"content": raw, "headers": {**voatz["headers"], "Content-Type": "application/json"}} if raw is not None else {
             "json": PERSON if body is None else body, "headers": voatz["headers"]}
@@ -179,14 +180,32 @@ class TestForwardAndAnswer:
         resp, _, _ = _call(voatz, status=400, broker_body={"field": "Zxqvfirst"})
         assert resp.json()["field"] == "body"
 
-    @pytest.mark.parametrize("status,expected", [(503, 503), (502, 503), (504, 503), (500, 502), (401, 502)])
-    def test_a_broker_failure_is_never_an_answer_of_not_on_file(self, voatz, status, expected):
-        resp, _, _ = _call(voatz, status=status, broker_body={"detail": "x"})
+    # (what the broker answered, its Retry-After) -> (what Voatz gets, its Retry-After)
+    @pytest.mark.parametrize("status,header,expected,wait", [
+        (429, "17", 429, "17"), (429, None, 429, "30"), (429, "0", 429, "1"), (429, "86400", 429, "300"), (429, "soon", 429, "30"),
+        (503, "9", 503, "9"), (503, None, 503, "30"),
+        (504, None, 504, None), (504, "12", 504, "12"), (500, None, 500, None), (502, None, 502, None),
+        (401, None, 503, "30"), (403, None, 503, "30"),
+        (404, None, 502, None), (302, None, 502, None),
+    ])
+    def test_a_broker_failure_keeps_its_code_and_wait_and_is_never_an_answer_of_not_on_file(self, voatz, status, header, expected, wait):
+        resp, client, _ = _call(voatz, status=status, broker_body={"detail": "Zxqvfirst", "message": "Zxqvlast"},
+                                headers={"Retry-After": header} if header is not None else {})
         assert resp.status_code == expected and "on_file" not in resp.json()
+        assert resp.headers.get("Retry-After") == wait
+        assert resp.json() == {"detail": "The check could not be made right now."}  # our words, never the broker's or TargetSmart's
+        assert client.post.await_count == 1  # no retry
+        assert not any(s in resp.text for s in SECRETS)
 
-    def test_an_unreachable_broker_is_a_503(self, voatz):
-        resp, _, _ = _call(voatz, error=httpx.ConnectError("boom"))
+    @pytest.mark.parametrize("error", [httpx.ConnectError("boom"), httpx.ReadTimeout("slow")])
+    def test_an_unreachable_or_slow_broker_is_a_503_with_a_wait(self, voatz, error):
+        resp, client, _ = _call(voatz, error=error)
         assert resp.status_code == 503 and "on_file" not in resp.json()
+        assert resp.headers["Retry-After"] == "30" and client.post.await_count == 1
+
+    def test_an_answer_outside_the_shape_has_no_retry_after(self, voatz):
+        resp, _, _ = _call(voatz, broker_body={"on_file": True})
+        assert resp.status_code == 502 and "Retry-After" not in resp.headers
 
 
 class TestNothingPersonalIsLogged:
