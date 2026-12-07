@@ -32,6 +32,7 @@ from app.routes.admin import router as admin_router
 from app.routes.ddp_sync_proxy import router as ddp_sync_router
 from app.routes.openstates_proxy import router as openstates_router
 from app.routes.broker_proxy import router as broker_router
+from app.routes.voter_check import router as voter_check_router
 
 # Tag descriptions shown in the Swagger UI overview, in display order.
 TAGS_METADATA = [
@@ -65,6 +66,12 @@ TAGS_METADATA = [
         "description": "Catch-all proxy to **DDP's own self-hosted OpenStates api-v3 instance** "
         "(Mac Studio, reachable over WireGuard) — running DDP's own scrapers against DDP's own "
         "database. This is **not** the public openstates.org API; it just reuses api-v3's schema.",
+    },
+    {
+        "name": "voter-check",
+        "description": "A voter-file check for Voatz only (its own key, restricted to this path): is a person on the "
+        "voter file, with the TargetSmart id and districts. Nothing typed is stored or logged; the broker keeps a "
+        "record of each call.",
     },
     {
         "name": "broker",
@@ -136,6 +143,9 @@ app.include_router(openstates_router)
 
 # Production ddp-broker-py proxy
 app.include_router(broker_router)
+
+# Voter-file check for Voatz only (API-16), forwarded to the broker
+app.include_router(voter_check_router)
 
 
 # ---------------------------------------------------------------------------

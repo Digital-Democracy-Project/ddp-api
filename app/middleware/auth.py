@@ -130,6 +130,25 @@ async def read_auth(
     return key
 
 
+async def voter_check_auth(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+):
+    """Require a write key whose `endpoints` restriction is exactly `["/voter-check"]` (API-16; Ramon: only Voatz).
+
+    An unrestricted key, an env-var token, or a key that also reaches other routes is refused, so a general staff key cannot
+    look people up on the voter file: the lookup exists only for the one key issued for it.
+    """
+    key = await write_auth(request, credentials)
+    allowed = {prefix.rstrip("/") for prefix in (getattr(key, "restrictions", {}) or {}).get("endpoints") or []}
+    if allowed != {"/voter-check"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Key not authorized for this endpoint",
+        )
+    return key
+
+
 async def admin_auth(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
 ):
