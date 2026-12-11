@@ -42,6 +42,11 @@ _NO_VALIDATION_422 = {
     422: {"description": "Not returned by this proxy. Any 422 comes from ddp-broker-py itself."}
 }
 
+# Brevo's webhook key is write-only (API-17). write normally satisfies read, so
+# without this check that key could also GET its own path; a GET there is not a
+# use the webhook has, so a key with no explicit read scope is refused.
+_WEBHOOK_PATH = "api/email/brevo-webhook"
+
 EC2_BROKER_SERVICE_URL = os.getenv("EC2_BROKER_SERVICE_URL", "http://localhost:8080")
 
 
@@ -109,6 +114,8 @@ async def proxy_broker_read(
     token: str = Depends(read_auth),
 ):
     """Forward GET /broker/* requests to ddp-broker-py (read-only token accepted)."""
+    if "read" not in token.scopes and (path.rstrip("/") == _WEBHOOK_PATH or path.startswith(_WEBHOOK_PATH + "/")):
+        raise HTTPException(status_code=403, detail="Key not authorized for this endpoint")
     return await _forward(request, path)
 
 

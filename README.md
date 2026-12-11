@@ -109,6 +109,8 @@ curl -X POST http://localhost:5000/admin/keys \
   -d '{"name": "ddp-sync broker writer", "scopes": ["write"], "restrictions": {"endpoints": ["/broker"]}}'
 ```
 
+**Brevo's webhook key (API-17).** Brevo calls `POST /broker/api/email/brevo-webhook/` through this gateway with a **write** key whose restriction is `{"endpoints": ["/broker/api/email/brevo-webhook"]}` (issue it with a name that says it is for Brevo, an expiry, and no other scope; its value is never written down). Because `endpoints` is a **prefix**, the key also passes for a sub-path such as `/broker/api/email/brevo-webhook/x` (the broker has no such route and answers 404); it is refused (403) for `/broker/api/email/brevo-webhookx`, any other `/broker/*` path, and bare `/broker`. A `GET` on the webhook path is refused too for a key with no `read` scope (`app/routes/broker_proxy.py`). The app sets no `root_path`, so the middleware sees the path as nginx forwards it, trailing slash included. All of this is proved in `tests/test_brevo_webhook_key.py`.
+
 Admin-scoped keys (`/admin/*`) are not subject to `endpoints` restrictions — key management is intentionally out of scope for this check.
 
 ### Voter-file check for Voatz (`POST /voter-check`, API-16)
