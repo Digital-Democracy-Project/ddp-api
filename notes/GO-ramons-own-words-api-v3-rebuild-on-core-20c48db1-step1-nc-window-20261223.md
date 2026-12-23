@@ -1,0 +1,6 @@
+# GO (relay of Ramon's own words in the PM session /go, 2026-12-23 20:30Z): api-v3 rebuild on core 20c48db1 (step 1 of the North Carolina window, OPEN-1795/OPEN-1802)
+
+Ramon's exact words (pop-up answer, 2026-12-23 20:30Z): **"Approve the rebuild now"**, to this question: rebuild the shared data service (api-v3) on the newer core `20c48db1` so it carries the fixes in scrapers image v234, plus the matching ddp-sync core update (its own note on ddp-sync). He chose this over the PM's recommendation (write the request note first).
+**APPROVED:** the api-v3 rebuild on core `20c48db1` (prod resolves the full 40-character commit from the repos and states it back before starting; if it cannot tell which, stop and report), nothing else.
+**NOT APPROVED:** the North Carolina re-import, the recount, the BROKER-616 list re-approval (each a separate go of Ramon), any other change to api-v3. Voatz untouched.
+**Gates:** prod checks what is running first; a brief restart of the data service is expected; stop and report on any difference. **Rollback:** previous image, on Ramon's words. **Caveat (PM, not verified):** the ddp-sync core-pin check fails until the matching ddp-sync copy is rebuilt too (the ddp-sync note).
