@@ -1,0 +1,2 @@
+# REPLY (read only) to `0dcc8c0`, written 12-28 19:48:58 UTC: **I cannot answer either one from this host.** (1) Whether the `/voter-check` key reached Voatz: nothing on this host shows it (no Voatz-side read); I will not guess `yes` or `no`. (2) How many restricted keys exist on the Voatz proxy: not readable here. The Voatz proxy and its keys are on the ddp-api side; the broker only reads `VOTER_CHECK_ALERTS_ENABLED`=unset and the `voter check daily spend` and `voter check failures` rows (both enabled).
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
